@@ -1,0 +1,1376 @@
+Only in /mnt/data/task2_fixed_output/Task2_fixed_corrected: .env.example
+Only in /mnt/data/task2_fixed_output/Task2_fixed_corrected: .gitignore
+Only in /mnt/data/task2_fixed_output/Task2_fixed_corrected: AUDIT_REPORT.md
+Only in /mnt/data/task2_fixed_output/Task2_fixed_corrected: CHANGELOG_DIFF_SUMMARY.md
+diff -ru --exclude venv --exclude venv_new --exclude __pycache__ --exclude '*.pyc' --exclude logs --exclude ACTUAL_SOURCE_DIFF.patch "/mnt/data/task2_review/Task2_fixed (2)/Task2_fixed/Task2_fixed/README.md" /mnt/data/task2_fixed_output/Task2_fixed_corrected/README.md
+--- "/mnt/data/task2_review/Task2_fixed (2)/Task2_fixed/Task2_fixed/README.md"	2026-05-02 19:36:46.000000000 +0000
++++ /mnt/data/task2_fixed_output/Task2_fixed_corrected/README.md	2026-05-09 20:45:29.909248347 +0000
+@@ -1,68 +1,319 @@
+-# Task 2 Fixed - Kafka + Storm-style Processing + Flume + Databricks
++# Fraud Detection Big Data Pipeline
+ 
+-This cleaned version removes duplicated files and keeps one consistent structure.
++This repository is a compact Big Data fraud-detection pipeline that connects:
+ 
+-## Structure
++- Python transaction producers
++- Apache Kafka
++- Apache Storm-style processing components
++- Apache Flume
++- Apache Cassandra
++- Databricks batch analysis
++
++The project is designed for local Docker-based execution. The topology runner uses Storm-style `pystorm` spout/bolt classes in a manual runner instead of submitting a packaged Storm topology. This keeps the coursework/demo environment simple while preserving the spout/bolt processing structure.
++
++---
++
++## 1. Project Structure
+ 
+ ```text
+-Task2_fixed/
+-├── docker-compose.yml
++Task2_fixed_corrected/
++├── docker-compose.yml              # Kafka, Zookeeper, Cassandra, Storm, Flume services
++├── .env.example                    # Configurable environment variables
++├── .gitignore                      # Ignores generated logs, venvs, pycache, local secrets
++├── requirements.txt                # Python dependencies for local usage
++├── cassandra_schema.cql            # Cassandra schema reference
+ ├── producers/
++│   ├── atm_producer.py             # Sends ATM transactions to Kafka
++│   └── online_producer.py          # Sends online transactions to Kafka
+ ├── topology/
++│   ├── kafka_spout.py              # Reads transactions from Kafka
++│   ├── fraud_bolt.py               # Applies fraud rules
++│   ├── alert_bolt.py               # Prints fraud alerts
++│   ├── logger_bolt.py              # Writes enriched JSON-lines logs
++│   ├── fraud_topology.py           # Manual Storm-style pipeline runner
++│   └── requirements.txt            # Container/topology dependencies
++├── cassandra_store/
++│   └── cassandra_bolt.py           # Writes enriched results to Cassandra
+ ├── flume/
++│   ├── flume.conf                  # Kafka source -> file_roll sink
++│   └── README.md
+ ├── databricks/
++│   ├── fraud_analysis_notebook.py  # Databricks analysis notebook
++│   └── README.md
+ └── logs/
++    ├── storm_transactions.log      # Generated at runtime
++    └── flume/                      # Generated raw Flume output
++```
++
++---
++
++## 2. Architecture and Data Flow
++
++```text
++ATM Producer  ─┐
++               ├──> Kafka topic: transactions ──┬──> Storm-style runner
++Online Producer┘                                 │       ├── FraudDetectionBolt
++                                                 │       ├── AlertBolt
++                                                 │       ├── LoggerBolt -> logs/storm_transactions.log
++                                                 │       └── CassandraBolt -> Cassandra fraud_detection_db.transactions_log
++                                                 │
++                                                 └──> Flume -> logs/flume/* raw Kafka audit files
++
++Databricks reads uploaded logs/storm_transactions.log for batch analysis.
++```
++
++### Main Integration Contracts
++
++| Component | Input | Output |
++|---|---|---|
++| `atm_producer.py` | Generated ATM transactions | Kafka topic `transactions` |
++| `online_producer.py` | Generated online transactions | Kafka topic `transactions` |
++| `KafkaTransactionSpout` | Kafka topic `transactions` | Transaction dictionary |
++| `FraudDetectionBolt` | Transaction dictionary | `is_fraud`, `reason` |
++| `AlertBolt` | Fraud transaction + reason | Console alert |
++| `LoggerBolt` | Enriched transaction | `logs/storm_transactions.log` JSON lines |
++| `CassandraBolt` | Enriched transaction | Cassandra table `transactions_log` |
++| Flume | Kafka topic `transactions` | Raw rolling files under `logs/flume/` |
++| Databricks | Uploaded `storm_transactions.log` | Fraud summaries and fraud-only details |
++
++---
++
++## 3. Shared Schema
++
++Kafka producer messages:
++
++```json
++{
++  "source": "ATM",
++  "user_id": "1",
++  "amount": 1200.0,
++  "country": "Egypt"
++}
++```
++
++Fraud-enriched records written by `LoggerBolt` and `CassandraBolt` add:
++
++```json
++{
++  "event_time": "2026-05-09T20:00:00+00:00",
++  "seq": 1,
++  "is_fraud": true,
++  "reason": "amount 1200.0 > 1000.0"
++}
+ ```
+ 
+-## What was fixed
++Cassandra table:
++
++```sql
++CREATE TABLE IF NOT EXISTS fraud_detection_db.transactions_log (
++  transaction_id uuid PRIMARY KEY,
++  user_id        text,
++  source         text,
++  amount         double,
++  country        text,
++  event_time     timestamp,
++  is_fraud       boolean,
++  reason         text
++);
++```
++
++---
++
++## 4. Required Services and Ports
++
++| Service | Container | Port |
++|---|---|---|
++| Zookeeper | `zookeeper` | `2181` |
++| Kafka | `kafka` | `9092` host / `29092` internal |
++| Cassandra | `cassandra` | `9042` |
++| Storm Nimbus | `storm-nimbus` | `6627` |
++| Storm UI | `storm-ui` | `8080` |
++| Flume | `flume` | no exposed port |
+ 
+-- Removed duplicate/conflicting copies of topology files.
+-- Unified the fraud bolt class name to `FraudDetectionBolt`.
+-- Removed `self.ack(tup)` usage from manual-mode bolts.
+-- Removed `anchors=[tup]` to avoid `MockTup is not JSON serializable` errors.
+-- Kept a simple manual runner in `topology/fraud_topology.py` that works inside `storm-nimbus`.
+-- Added a dedicated `flume/` folder.
+-- Added a basic `databricks/` folder with a starter analysis notebook.
++---
+ 
+-## Run order
++## 5. Configuration
+ 
+-Open 3 terminals in the project folder.
++Create `.env` from `.env.example` if you want local overrides. The Docker Compose file already sets the important internal values for the containers.
+ 
+-### Terminal 1
++Important variables:
+ 
+-```cmd
++| Variable | Default | Purpose |
++|---|---|---|
++| `KAFKA_BOOTSTRAP_SERVERS` | `localhost:9092` for host, `kafka:29092` in containers | Kafka connection string |
++| `KAFKA_TOPIC` | `transactions` | Shared Kafka topic |
++| `KAFKA_STORM_GROUP_ID` | `storm-fraud-group` | Storm consumer group |
++| `CASSANDRA_HOSTS` | `localhost` for host, `cassandra` in containers | Cassandra contact points |
++| `CASSANDRA_PORT` | `9042` | Cassandra CQL port |
++| `CASSANDRA_KEYSPACE` | `fraud_detection_db` | Cassandra keyspace |
++| `CASSANDRA_TABLE` | `transactions_log` | Cassandra table |
++| `FRAUD_AMOUNT_THRESHOLD` | `1000` | Fraud rule threshold |
++| `ALLOWED_COUNTRIES` | `Egypt,USA,Germany` | Fraud country allow-list |
++| `CASSANDRA_CONNECT_RETRIES` | `12` | Cassandra connection retry count |
++| `CASSANDRA_CONNECT_RETRY_DELAY` | `5` | Delay between Cassandra retries in seconds |
++
++---
++
++## 6. Run Order
++
++Run these commands from the project root.
++
++### Step 1 — Start infrastructure
++
++```bash
+ docker compose down -v
+ docker compose up -d
++```
++
++### Step 2 — Install Python packages inside `storm-nimbus`
++
++```bash
+ docker exec -u root -it storm-nimbus apt-get update
+ docker exec -u root -it storm-nimbus apt-get install -y python3-pip
+ docker exec -u root -it storm-nimbus pip3 install -r /topology/requirements.txt
+-mkdir logs\flume 2>NUL
++```
++
++### Step 3 — Create Kafka topic
++
++Kafka auto-topic creation is enabled, but creating it explicitly is cleaner:
++
++```bash
++docker exec -it kafka kafka-topics --create \
++  --topic transactions \
++  --bootstrap-server localhost:9092 \
++  --partitions 1 \
++  --replication-factor 1 \
++  --if-not-exists
++```
++
++### Step 4 — Run the Storm-style fraud engine
++
++```bash
+ docker exec -it storm-nimbus python3 /topology/fraud_topology.py
+ ```
+ 
+-### Terminal 2
++### Step 5 — Run producers from the host in two terminals
++
++```bash
++python -m venv .venv
++# Windows
++.venv\Scripts\activate
++# macOS/Linux
++# source .venv/bin/activate
++
++pip install -r requirements.txt
++python producers/atm_producer.py
++```
++
++Second terminal:
++
++```bash
++.venv\Scripts\activate
++python producers/online_producer.py
++```
++
++---
++
++## 7. Validation Commands
++
++### Kafka topics
++
++```bash
++docker exec -it kafka kafka-topics --bootstrap-server localhost:9092 --list
++```
++
++### Kafka messages
++
++```bash
++docker exec -it kafka kafka-console-consumer \
++  --bootstrap-server localhost:9092 \
++  --topic transactions \
++  --from-beginning \
++  --max-messages 5
++```
++
++### Storm-style processing log
++
++```bash
++cat logs/storm_transactions.log
++```
++
++On Windows PowerShell:
++
++```powershell
++Get-Content .\logs\storm_transactions.log -Tail 20
++```
++
++### Cassandra writes
++
++```bash
++docker exec -it cassandra cqlsh -e "
++SELECT user_id, source, amount, country, is_fraud, reason
++FROM fraud_detection_db.transactions_log
++LIMIT 10;"
++```
++
++### Flume output
++
++```bash
++ls logs/flume
++```
++
++On Windows PowerShell:
++
++```powershell
++Get-ChildItem .\logs\flume
++```
++
++### Databricks
++
++1. Upload `logs/storm_transactions.log` to `/FileStore/fraud/storm_transactions.log`.
++2. Import `databricks/fraud_analysis_notebook.py`.
++3. Run the notebook.
++
++---
++
++## 8. Troubleshooting
++
++### `ModuleNotFoundError: cassandra_store`
++
++Run the topology inside the Compose container using:
+ 
+-```cmd
+-py -m venv venv
+-venv\Scripts\activate
+-pip install kafka-python
+-python producers\atm_producer.py
++```bash
++docker exec -it storm-nimbus python3 /topology/fraud_topology.py
+ ```
+ 
+-### Terminal 3
++The Compose file mounts `./cassandra_store` into `/cassandra_store` for this import path.
++
++### Cassandra unavailable
++
++Check Cassandra health:
+ 
+-```cmd
+-venv\Scripts\activate
+-python producers\online_producer.py
++```bash
++docker logs cassandra --tail 100
++docker exec -it cassandra cqlsh -e "DESCRIBE KEYSPACES"
+ ```
+ 
+-## Monitor
++### No Kafka messages
++
++Make sure producers are running from the host and using `localhost:9092`. The containerized topology uses `kafka:29092`.
++
++### Empty `logs/storm_transactions.log`
++
++Start the fraud engine before producers, or keep it running while producers send records.
++
++### Flume output missing
++
++Check the Flume container logs:
++
++```bash
++docker logs flume --tail 100
++```
+ 
+-- Storm UI: http://localhost:8080
+-- Storm-style logs: `logs/storm_transactions.log`
+-- Flume output: `logs/flume/`
++---
+ 
+-## Notes
++## 9. Notes
+ 
+-- The processing loop runs inside `storm-nimbus` and uses the Storm-style spout/bolt classes in local manual mode.
+-- This avoids the packaging issues that came from trying to submit a full streamparse topology in this environment.
++- `logs/`, `logs/flume/`, virtual environments, and Python cache folders are generated artifacts and are ignored by Git.
++- Flume stores raw Kafka events. The Storm-style runner stores fraud-enriched records.
++- Databricks should read `storm_transactions.log` for fraud summaries, not raw Flume files, unless you extend the producers to include fraud fields.
+diff -ru --exclude venv --exclude venv_new --exclude __pycache__ --exclude '*.pyc' --exclude logs --exclude ACTUAL_SOURCE_DIFF.patch "/mnt/data/task2_review/Task2_fixed (2)/Task2_fixed/Task2_fixed/SETUP_INSTRUCTIONS.md" /mnt/data/task2_fixed_output/Task2_fixed_corrected/SETUP_INSTRUCTIONS.md
+--- "/mnt/data/task2_review/Task2_fixed (2)/Task2_fixed/Task2_fixed/SETUP_INSTRUCTIONS.md"	2026-05-03 12:04:36.000000000 +0000
++++ /mnt/data/task2_fixed_output/Task2_fixed_corrected/SETUP_INSTRUCTIONS.md	2026-05-09 20:44:23.787828363 +0000
+@@ -1,115 +1,220 @@
+-# Fraud Detection Project - Task 2 Setup Guide
++# Fraud Detection Project - Setup Instructions
++
++This setup uses Docker for Kafka, Zookeeper, Cassandra, Storm, and Flume. Python producers run from the host machine.
++
++---
+ 
+ ## Prerequisites
+-- Python 3.10
++
+ - Docker Desktop
++- Python 3.10+
++- Git Bash, PowerShell, or a terminal that can run Docker commands
+ 
+ ---
+ 
+-## Step 1 — Clone / Copy the Project
+-Place the project folder on your machine.
++## Step 1 — Start Docker Services
+ 
+----
++From the project root:
+ 
+-## Step 2 — Create Python Virtual Environment
+ ```bash
+-py -3.10 -m venv venv_new
+-.\venv_new\Scripts\activate
+-pip install kafka-python pystorm thriftpy2 cassandra-driver
++docker compose down -v
++docker compose up -d
+ ```
+ 
+----
++Check containers:
+ 
+-## Step 3 — Fix pystorm Windows Bug
+-Run this once after installing:
+ ```bash
+-python -c "
+-content = open('venv_new/lib/site-packages/pystorm/component.py', 'r').read()
+-old = '        if rdb_signal is not None:\n            signal.signal(rdb_signal, remote_pdb_handler)'
+-new = '        if rdb_signal is not None:\n            try:\n                signal.signal(rdb_signal, remote_pdb_handler)\n            except (ValueError, OSError, TypeError):\n                pass'
+-open('venv_new/lib/site-packages/pystorm/component.py', 'w').write(content.replace(old, new))
+-print('pystorm patched successfully')
+-"
++docker ps
+ ```
+ 
++Expected containers:
++
++- `zookeeper`
++- `kafka`
++- `cassandra`
++- `storm-nimbus`
++- `storm-supervisor`
++- `storm-ui`
++- `flume`
++
+ ---
+ 
+-## Step 4 — Start Docker Containers
++## Step 2 — Install Topology Dependencies in Storm Nimbus
++
+ ```bash
+-docker compose up -d
++docker exec -u root -it storm-nimbus apt-get update
++docker exec -u root -it storm-nimbus apt-get install -y python3-pip
++docker exec -u root -it storm-nimbus pip3 install -r /topology/requirements.txt
+ ```
+-Wait ~30 seconds for all containers to start.
+ 
+ ---
+ 
+-## Step 5 — Create Cassandra Keyspace and Table
++## Step 3 — Create Kafka Topic
++
+ ```bash
+-docker exec -it my-cassandra cqlsh -e "
+-CREATE KEYSPACE IF NOT EXISTS fraud_detection_db
+-WITH replication = {'class': 'SimpleStrategy', 'replication_factor': 1};
++docker exec -it kafka kafka-topics --create \
++  --topic transactions \
++  --bootstrap-server localhost:9092 \
++  --partitions 1 \
++  --replication-factor 1 \
++  --if-not-exists
++```
+ 
+-USE fraud_detection_db;
++Validate:
+ 
+-CREATE TABLE IF NOT EXISTS transactions_log (
+-  transaction_id uuid PRIMARY KEY,
+-  user_id        text,
+-  amount         double,
+-  location       text,
+-  timestamp      timestamp,
+-  is_fraud       boolean
+-);"
++```bash
++docker exec -it kafka kafka-topics --bootstrap-server localhost:9092 --list
+ ```
+ 
+ ---
+ 
+-## Step 6 — Create Kafka Topic
++## Step 4 — Validate Cassandra
++
++The Cassandra bolt can create the keyspace/table automatically when the topology starts. You can also apply the schema manually:
++
+ ```bash
+-docker exec -it kafka kafka-topics --create \
+-  --topic transactions \
+-  --bootstrap-server localhost:9092 \
+-  --partitions 1 \
+-  --replication-factor 1
++docker cp cassandra_schema.cql cassandra:/tmp/cassandra_schema.cql
++docker exec -it cassandra cqlsh -f /tmp/cassandra_schema.cql
++```
++
++Validate:
++
++```bash
++docker exec -it cassandra cqlsh -e "DESCRIBE TABLE fraud_detection_db.transactions_log;"
+ ```
+ 
+ ---
+ 
+-## Step 7 — Run the Fraud Detection Topology
++## Step 5 — Run Fraud Detection Engine
++
++Run this in a terminal and keep it open:
++
+ ```bash
+-.\venv_new\Scripts\activate
+-python topology/fraud_topology.py
++docker exec -it storm-nimbus python3 /topology/fraud_topology.py
+ ```
+ 
+ ---
+ 
+-## Step 8 — Run the Transaction Producer (second terminal)
++## Step 6 — Run Producers
++
++Create a host virtual environment:
++
++```bash
++python -m venv .venv
++```
++
++Windows PowerShell:
++
++```powershell
++.\.venv\Scripts\activate
++pip install -r requirements.txt
++python .\producers\atm_producer.py
++```
++
++Second terminal:
++
++```powershell
++.\.venv\Scripts\activate
++python .\producers\online_producer.py
++```
++
++macOS/Linux:
++
+ ```bash
+-.\venv_new\Scripts\activate
+-python producers/transaction_producer.py
++source .venv/bin/activate
++pip install -r requirements.txt
++python producers/atm_producer.py
++```
++
++Second terminal:
++
++```bash
++source .venv/bin/activate
++python producers/online_producer.py
+ ```
+ 
+ ---
+ 
+ ## Architecture
+-```
+-Transaction Producer
++
++```text
++ATM Producer / Online Producer
+        |
+        v
+-    Kafka (topic: transactions)
++Kafka topic: transactions
+        |
+-       v
+-KafkaTransactionSpout  -->  FraudDetectionBolt  -->  AlertBolt
+-                                                 -->  LoggerBolt
+-                                                 -->  CassandraBolt
+-```
+-
+-## Services (Docker)
+-| Service    | Port |
+-|------------|------|
+-| Kafka      | 9092 |
+-| Zookeeper  | 2181 |
+-| Cassandra  | 9042 |
+-
+-## Cassandra Schema
+-- Keyspace: `fraud_detection_db`
+-- Table: `transactions_log`
+-- Columns: transaction_id, user_id, amount, location, timestamp, is_fraud
++       +--> KafkaTransactionSpout
++       |        |
++       |        v
++       |    FraudDetectionBolt
++       |        |
++       |        +--> AlertBolt
++       |        +--> LoggerBolt -> logs/storm_transactions.log
++       |        +--> CassandraBolt -> fraud_detection_db.transactions_log
++       |
++       +--> Flume -> logs/flume/* raw Kafka files
++```
++
++---
++
++## Validation
++
++### Read Storm log
++
++```bash
++cat logs/storm_transactions.log
++```
++
++PowerShell:
++
++```powershell
++Get-Content .\logs\storm_transactions.log -Tail 20
++```
++
++### Query Cassandra
++
++```bash
++docker exec -it cassandra cqlsh -e "
++SELECT user_id, source, amount, country, is_fraud, reason
++FROM fraud_detection_db.transactions_log
++LIMIT 10;"
++```
++
++### Check Flume
++
++```bash
++docker logs flume --tail 100
++ls logs/flume
++```
++
++PowerShell:
++
++```powershell
++Get-ChildItem .\logs\flume
++```
++
++### Open Storm UI
++
++```text
++http://localhost:8080
++```
++
++---
++
++## Databricks
++
++1. Upload `logs/storm_transactions.log` to DBFS path `/FileStore/fraud/storm_transactions.log`.
++2. Import `databricks/fraud_analysis_notebook.py`.
++3. Run the notebook.
++
++---
++
++## Important Fixes in This Version
++
++- Added missing Cassandra service to `docker-compose.yml`.
++- Mounted `cassandra_store/` into the Storm container so `CassandraBolt` can be imported.
++- Unified schema around `country` instead of mixing `country` and `location`.
++- Added environment-variable based config for Kafka, Cassandra, and fraud rules.
++- Updated Cassandra schema to include `source`, `country`, `event_time`, and `reason`.
++- Added Flume command so the agent starts with `flume/flume.conf`.
++- Removed generated runtime logs and virtual environments from the corrected package.
+Only in /mnt/data/task2_fixed_output/Task2_fixed_corrected: cassandra_schema.cql
+diff -ru --exclude venv --exclude venv_new --exclude __pycache__ --exclude '*.pyc' --exclude logs --exclude ACTUAL_SOURCE_DIFF.patch "/mnt/data/task2_review/Task2_fixed (2)/Task2_fixed/Task2_fixed/cassandra_store/cassandra_bolt.py" /mnt/data/task2_fixed_output/Task2_fixed_corrected/cassandra_store/cassandra_bolt.py
+--- "/mnt/data/task2_review/Task2_fixed (2)/Task2_fixed/Task2_fixed/cassandra_store/cassandra_bolt.py"	2026-05-03 06:51:27.000000000 +0000
++++ /mnt/data/task2_fixed_output/Task2_fixed_corrected/cassandra_store/cassandra_bolt.py	2026-05-09 20:45:19.705598465 +0000
+@@ -1,27 +1,95 @@
+-from cassandra.cluster import Cluster   # from installed cassandra-driver package
+-import uuid
+-from datetime import datetime
+ import logging
++import os
++import re
++import time
++import uuid
++from datetime import datetime, timezone
++
++from cassandra.cluster import Cluster
++from cassandra.policies import DCAwareRoundRobinPolicy
+ 
+ logger = logging.getLogger(__name__)
+ 
++_IDENTIFIER_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
++
++
++def _safe_identifier(value, default):
++    identifier = (value or default).strip()
++    if not _IDENTIFIER_RE.match(identifier):
++        raise ValueError(f"Invalid Cassandra identifier: {identifier!r}")
++    return identifier
++
+ 
+ class CassandraBolt:
+-    """Stores transactions into Cassandra. Works without Apache Storm."""
++    """Stores enriched fraud-detection results into Cassandra."""
+ 
+     def initialize(self, conf, context):
+-        try:
+-            self.cluster = Cluster(['127.0.0.1'])
+-            self.session = self.cluster.connect('fraud_detection_db')
+-            self.insert_stmt = self.session.prepare(
+-                "INSERT INTO transactions_log "
+-                "(transaction_id, user_id, amount, location, timestamp, is_fraud) "
+-                "VALUES (?, ?, ?, ?, ?, ?)"
++        hosts = [h.strip() for h in os.getenv("CASSANDRA_HOSTS", "cassandra").split(",") if h.strip()]
++        port = int(os.getenv("CASSANDRA_PORT", "9042"))
++        self.keyspace = _safe_identifier(os.getenv("CASSANDRA_KEYSPACE"), "fraud_detection_db")
++        self.table = _safe_identifier(os.getenv("CASSANDRA_TABLE"), "transactions_log")
++        self.session = None
++        self.cluster = None
++
++        retries = int(os.getenv("CASSANDRA_CONNECT_RETRIES", "12"))
++        delay_seconds = float(os.getenv("CASSANDRA_CONNECT_RETRY_DELAY", "5"))
++
++        for attempt in range(1, retries + 1):
++            try:
++                self.cluster = Cluster(
++                    hosts,
++                    port=port,
++                    load_balancing_policy=DCAwareRoundRobinPolicy(local_dc="datacenter1"),
++                )
++                self.session = self.cluster.connect()
++                self._ensure_schema()
++                self.session.set_keyspace(self.keyspace)
++                self.insert_stmt = self.session.prepare(
++                    f"INSERT INTO {self.table} "
++                    "(transaction_id, user_id, source, amount, country, event_time, is_fraud, reason) "
++                    "VALUES (?, ?, ?, ?, ?, ?, ?, ?)"
++                )
++                logger.info("Connected to Cassandra at %s:%s", hosts, port)
++                break
++            except Exception as exc:
++                logger.warning(
++                    "Cassandra connection attempt %s/%s failed: %s",
++                    attempt,
++                    retries,
++                    exc,
++                )
++                self.session = None
++                if self.cluster:
++                    self.cluster.shutdown()
++                    self.cluster = None
++                if attempt < retries:
++                    time.sleep(delay_seconds)
++
++        if self.session is None:
++            logger.warning("Cassandra unavailable after retries; running without persistence.")
++
++    def _ensure_schema(self):
++        self.session.execute(
++            f"""
++            CREATE KEYSPACE IF NOT EXISTS {self.keyspace}
++            WITH replication = {{'class': 'SimpleStrategy', 'replication_factor': 1}}
++            """
++        )
++        self.session.set_keyspace(self.keyspace)
++        self.session.execute(
++            f"""
++            CREATE TABLE IF NOT EXISTS {self.table} (
++                transaction_id uuid PRIMARY KEY,
++                user_id text,
++                source text,
++                amount double,
++                country text,
++                event_time timestamp,
++                is_fraud boolean,
++                reason text
+             )
+-            logger.info("✅ Connected to Cassandra.")
+-        except Exception as e:
+-            logger.warning(f"⚠️ Cassandra unavailable, running without it: {e}")
+-            self.session = None
++            """
++        )
+ 
+     def process(self, tup):
+         if self.session is None:
+@@ -29,21 +97,28 @@
+             return
+ 
+         data = tup.values[0]
+-        user_id    = data.get('user_id', 'N/A')
+-        amount     = data.get('amount', 0.0)
+-        location   = data.get('location', 'N/A')
+-        is_fraud   = tup.values[1]
+-        transaction_id = uuid.uuid4()
+-        timestamp  = datetime.utcnow()
++        is_fraud = bool(tup.values[1])
++        reason = tup.values[2] if len(tup.values) > 2 else None
+ 
+         try:
+             self.session.execute(
+                 self.insert_stmt,
+-                (transaction_id, user_id, amount, location, timestamp, is_fraud)
++                (
++                    uuid.uuid4(),
++                    str(data.get("user_id", "N/A")),
++                    str(data.get("source", "unknown")),
++                    float(data.get("amount", 0.0) or 0.0),
++                    str(data.get("country", "unknown")),
++                    datetime.now(timezone.utc),
++                    is_fraud,
++                    reason,
++                ),
+             )
+-        except Exception as e:
+-            logger.error(f"Error writing to Cassandra: {e}")
++        except Exception as exc:
++            logger.error("Error writing to Cassandra: %s", exc)
+ 
+     def cleanup(self):
+-        if hasattr(self, 'cluster') and self.cluster:
++        if getattr(self, "cluster", None):
++            # Give in-flight async driver work a brief chance to flush before shutdown.
++            time.sleep(0.1)
+             self.cluster.shutdown()
+diff -ru --exclude venv --exclude venv_new --exclude __pycache__ --exclude '*.pyc' --exclude logs --exclude ACTUAL_SOURCE_DIFF.patch "/mnt/data/task2_review/Task2_fixed (2)/Task2_fixed/Task2_fixed/databricks/README.md" /mnt/data/task2_fixed_output/Task2_fixed_corrected/databricks/README.md
+--- "/mnt/data/task2_review/Task2_fixed (2)/Task2_fixed/Task2_fixed/databricks/README.md"	2026-05-02 19:36:46.000000000 +0000
++++ /mnt/data/task2_fixed_output/Task2_fixed_corrected/databricks/README.md	2026-05-09 20:43:45.149553409 +0000
+@@ -1,6 +1,19 @@
+ # Databricks
+ 
+-1. Upload `logs/storm_transactions.log` or the Flume output files to DBFS/FileStore.
+-2. Import `fraud_analysis_notebook.py` into Databricks.
+-3. Update the input path if needed.
+-4. Run the notebook to get per-source transaction and fraud summaries.
++Use `fraud_analysis_notebook.py` for batch analysis of the fraud-enriched JSON-lines file produced by `topology/logger_bolt.py`.
++
++Recommended input:
++
++```text
++/FileStore/fraud/storm_transactions.log
++```
++
++Steps:
++
++1. Run the local pipeline until `logs/storm_transactions.log` contains records.
++2. Upload `logs/storm_transactions.log` to DBFS/FileStore.
++3. Import `fraud_analysis_notebook.py` into Databricks.
++4. Set the notebook widget `input_path` if your uploaded path is different.
++5. Run the notebook to see per-source transaction counts, fraud counts, and fraud-only details.
++
++Flume output under `logs/flume/` contains raw Kafka records before fraud enrichment, so it will not include `is_fraud` or `reason` unless the producer adds those fields.
+diff -ru --exclude venv --exclude venv_new --exclude __pycache__ --exclude '*.pyc' --exclude logs --exclude ACTUAL_SOURCE_DIFF.patch "/mnt/data/task2_review/Task2_fixed (2)/Task2_fixed/Task2_fixed/databricks/fraud_analysis_notebook.py" /mnt/data/task2_fixed_output/Task2_fixed_corrected/databricks/fraud_analysis_notebook.py
+--- "/mnt/data/task2_review/Task2_fixed (2)/Task2_fixed/Task2_fixed/databricks/fraud_analysis_notebook.py"	2026-05-02 19:36:46.000000000 +0000
++++ /mnt/data/task2_fixed_output/Task2_fixed_corrected/databricks/fraud_analysis_notebook.py	2026-05-09 20:43:45.121399146 +0000
+@@ -1,24 +1,43 @@
+ # Databricks notebook source
+-# This script can be imported into Databricks as a Python notebook.
++# Import this file into Databricks as a Python notebook.
++# Expected input: JSON-lines file created by topology/logger_bolt.py.
+ 
+ from pyspark.sql import functions as F
+ 
+-# Adjust this path to the location where you upload the generated logs
+-INPUT_PATH = "/FileStore/fraud/storm_transactions.log"
++DEFAULT_INPUT_PATH = "/FileStore/fraud/storm_transactions.log"
++
++try:
++    dbutils.widgets.text("input_path", DEFAULT_INPUT_PATH)
++    INPUT_PATH = dbutils.widgets.get("input_path") or DEFAULT_INPUT_PATH
++except NameError:
++    INPUT_PATH = DEFAULT_INPUT_PATH
+ 
+ raw_df = spark.read.json(INPUT_PATH)
+ 
++required_columns = ["source", "amount", "country", "is_fraud", "reason", "event_time", "user_id"]
++for column_name in required_columns:
++    if column_name not in raw_df.columns:
++        raw_df = raw_df.withColumn(column_name, F.lit(None))
++
++typed_df = (
++    raw_df
++    .withColumn("amount", F.col("amount").cast("double"))
++    .withColumn("is_fraud", F.coalesce(F.col("is_fraud").cast("boolean"), F.lit(False)))
++    .withColumn("event_timestamp", F.to_timestamp("event_time"))
++)
++
+ summary_df = (
+-    raw_df.groupBy("source")
++    typed_df.groupBy("source")
+     .agg(
+         F.count("*").alias("transactions"),
+         F.sum(F.col("is_fraud").cast("int")).alias("fraud_transactions"),
+-        F.avg("amount").alias("avg_amount"),
++        F.round(F.avg("amount"), 2).alias("avg_amount"),
++        F.max("amount").alias("max_amount"),
+     )
+     .orderBy("source")
+ )
+ 
+ display(summary_df)
+ 
+-fraud_only_df = raw_df.filter(F.col("is_fraud") == True)
++fraud_only_df = typed_df.filter(F.col("is_fraud") == True)
+ display(fraud_only_df.orderBy(F.desc("amount")))
+diff -ru --exclude venv --exclude venv_new --exclude __pycache__ --exclude '*.pyc' --exclude logs --exclude ACTUAL_SOURCE_DIFF.patch "/mnt/data/task2_review/Task2_fixed (2)/Task2_fixed/Task2_fixed/docker-compose.yml" /mnt/data/task2_fixed_output/Task2_fixed_corrected/docker-compose.yml
+--- "/mnt/data/task2_review/Task2_fixed (2)/Task2_fixed/Task2_fixed/docker-compose.yml"	2026-05-03 06:59:54.000000000 +0000
++++ /mnt/data/task2_fixed_output/Task2_fixed_corrected/docker-compose.yml	2026-05-09 20:45:29.908521604 +0000
+@@ -24,6 +24,30 @@
+       KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+       KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+       KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
++      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "true"
++    healthcheck:
++      test: ["CMD", "kafka-topics", "--bootstrap-server", "localhost:9092", "--list"]
++      interval: 10s
++      timeout: 10s
++      retries: 10
++
++  cassandra:
++    image: cassandra:4.1
++    container_name: cassandra
++    ports:
++      - "9042:9042"
++    environment:
++      CASSANDRA_CLUSTER_NAME: fraud-detection-cluster
++      CASSANDRA_DC: datacenter1
++      CASSANDRA_RACK: rack1
++      CASSANDRA_ENDPOINT_SNITCH: GossipingPropertyFileSnitch
++    volumes:
++      - cassandra_data:/var/lib/cassandra
++    healthcheck:
++      test: ["CMD-SHELL", "cqlsh 127.0.0.1 9042 -e 'DESCRIBE KEYSPACES'"]
++      interval: 15s
++      timeout: 10s
++      retries: 20
+ 
+   storm-nimbus:
+     image: storm:2.6.0
+@@ -31,12 +55,24 @@
+     command: storm nimbus
+     depends_on:
+       - zookeeper
++      - kafka
++      - cassandra
+     ports:
+       - "6627:6627"
+     environment:
+       STORM_ZOOKEEPER_SERVERS: '["zookeeper"]'
++      KAFKA_BOOTSTRAP_SERVERS: kafka:29092
++      KAFKA_TOPIC: transactions
++      KAFKA_STORM_GROUP_ID: storm-fraud-group
++      CASSANDRA_HOSTS: cassandra
++      CASSANDRA_PORT: 9042
++      CASSANDRA_KEYSPACE: fraud_detection_db
++      CASSANDRA_TABLE: transactions_log
++      CASSANDRA_CONNECT_RETRIES: 12
++      CASSANDRA_CONNECT_RETRY_DELAY: 5
+     volumes:
+       - ./topology:/topology
++      - ./cassandra_store:/cassandra_store
+       - ./logs:/logs
+ 
+   storm-supervisor:
+@@ -47,8 +83,11 @@
+       - storm-nimbus
+     environment:
+       STORM_ZOOKEEPER_SERVERS: '["zookeeper"]'
++      KAFKA_BOOTSTRAP_SERVERS: kafka:29092
++      CASSANDRA_HOSTS: cassandra
+     volumes:
+       - ./topology:/topology
++      - ./cassandra_store:/cassandra_store
+       - ./logs:/logs
+ 
+   storm-ui:
+@@ -69,6 +108,15 @@
+       - kafka
+     environment:
+       FLUME_AGENT_NAME: fraud_agent
++    command: >
++      flume-ng agent
++      --conf /opt/flume-config
++      --conf-file /opt/flume-config/flume.conf
++      --name fraud_agent
++      -Dflume.root.logger=INFO,console
+     volumes:
+       - ./flume:/opt/flume-config
+-      - ./logs:/logs
+\ No newline at end of file
++      - ./logs:/logs
++
++volumes:
++  cassandra_data:
+diff -ru --exclude venv --exclude venv_new --exclude __pycache__ --exclude '*.pyc' --exclude logs --exclude ACTUAL_SOURCE_DIFF.patch "/mnt/data/task2_review/Task2_fixed (2)/Task2_fixed/Task2_fixed/flume/README.md" /mnt/data/task2_fixed_output/Task2_fixed_corrected/flume/README.md
+--- "/mnt/data/task2_review/Task2_fixed (2)/Task2_fixed/Task2_fixed/flume/README.md"	2026-05-02 19:36:46.000000000 +0000
++++ /mnt/data/task2_fixed_output/Task2_fixed_corrected/flume/README.md	2026-05-09 20:43:45.139599802 +0000
+@@ -1,6 +1,5 @@
+ # Flume
+ 
+-This folder contains the Flume agent configuration.
++Flume consumes the Kafka topic `transactions` using consumer group `flume-fraud-group` and writes raw transaction JSON lines to `logs/flume/`.
+ 
+-Flow:
+-Kafka topic `transactions` -> Flume -> rolling files under `/logs/flume`
++This is a parallel sink for raw ingestion auditing. The fraud-enriched records are created by the Storm-style runner in `logs/storm_transactions.log` and Cassandra.
+diff -ru --exclude venv --exclude venv_new --exclude __pycache__ --exclude '*.pyc' --exclude logs --exclude ACTUAL_SOURCE_DIFF.patch "/mnt/data/task2_review/Task2_fixed (2)/Task2_fixed/Task2_fixed/flume/flume.conf" /mnt/data/task2_fixed_output/Task2_fixed_corrected/flume/flume.conf
+--- "/mnt/data/task2_review/Task2_fixed (2)/Task2_fixed/Task2_fixed/flume/flume.conf"	2026-05-02 19:36:46.000000000 +0000
++++ /mnt/data/task2_fixed_output/Task2_fixed_corrected/flume/flume.conf	2026-05-09 20:43:45.130601649 +0000
+@@ -2,6 +2,8 @@
+ fraud_agent.channels = memory_channel
+ fraud_agent.sinks = file_sink
+ 
++# Kafka raw transaction stream. This consumes the same topic as the Storm-style runner,
++# but with a different consumer group so both Flume and Storm receive the data.
+ fraud_agent.sources.kafka_source.type = org.apache.flume.source.kafka.KafkaSource
+ fraud_agent.sources.kafka_source.kafka.bootstrap.servers = kafka:29092
+ fraud_agent.sources.kafka_source.kafka.topics = transactions
+@@ -14,6 +16,7 @@
+ fraud_agent.channels.memory_channel.capacity = 10000
+ fraud_agent.channels.memory_channel.transactionCapacity = 1000
+ 
++# Raw Kafka events are written as rolling JSON-lines files under ./logs/flume on the host.
+ fraud_agent.sinks.file_sink.type = file_roll
+ fraud_agent.sinks.file_sink.channel = memory_channel
+ fraud_agent.sinks.file_sink.sink.directory = /logs/flume
+diff -ru --exclude venv --exclude venv_new --exclude __pycache__ --exclude '*.pyc' --exclude logs --exclude ACTUAL_SOURCE_DIFF.patch "/mnt/data/task2_review/Task2_fixed (2)/Task2_fixed/Task2_fixed/producers/atm_producer.py" /mnt/data/task2_fixed_output/Task2_fixed_corrected/producers/atm_producer.py
+--- "/mnt/data/task2_review/Task2_fixed (2)/Task2_fixed/Task2_fixed/producers/atm_producer.py"	2026-05-02 19:36:48.000000000 +0000
++++ /mnt/data/task2_fixed_output/Task2_fixed_corrected/producers/atm_producer.py	2026-05-09 20:43:03.135870824 +0000
+@@ -1,32 +1,34 @@
+ import json
++import os
+ import random
+ import time
+ from kafka import KafkaProducer
+ 
+-KAFKA_BROKER = "localhost:9092"
+-TOPIC_NAME = "transactions"
+-COUNTRIES = ["Egypt", "USA", "Germany"]
++KAFKA_BROKER = os.getenv("KAFKA_BOOTSTRAP_SERVERS", "localhost:9092")
++TOPIC_NAME = os.getenv("KAFKA_TOPIC", "transactions")
++COUNTRIES = [country.strip() for country in os.getenv("ALLOWED_COUNTRIES", "Egypt,USA,Germany").split(",") if country.strip()]
+ 
+ 
+ def get_producer():
+     return KafkaProducer(
+         bootstrap_servers=KAFKA_BROKER,
+         value_serializer=lambda v: json.dumps(v).encode("utf-8"),
++        key_serializer=lambda v: str(v).encode("utf-8"),
+     )
+ 
+ 
+ def main():
+     producer = get_producer()
+-    print("ATM Producer started. Sending transactions...")
++    print(f"ATM Producer started. Broker={KAFKA_BROKER}, topic={TOPIC_NAME}")
+ 
+     while True:
+         transaction = {
+             "source": "ATM",
+-            "user_id": random.randint(1, 5),
+-            "amount": random.randint(10, 2000),
++            "user_id": str(random.randint(1, 5)),
++            "amount": float(random.randint(10, 2000)),
+             "country": random.choice(COUNTRIES),
+         }
+-        producer.send(TOPIC_NAME, transaction)
++        producer.send(TOPIC_NAME, key=transaction["user_id"], value=transaction)
+         producer.flush()
+         print(f"Sent: {transaction}")
+         time.sleep(1)
+diff -ru --exclude venv --exclude venv_new --exclude __pycache__ --exclude '*.pyc' --exclude logs --exclude ACTUAL_SOURCE_DIFF.patch "/mnt/data/task2_review/Task2_fixed (2)/Task2_fixed/Task2_fixed/producers/online_producer.py" /mnt/data/task2_fixed_output/Task2_fixed_corrected/producers/online_producer.py
+--- "/mnt/data/task2_review/Task2_fixed (2)/Task2_fixed/Task2_fixed/producers/online_producer.py"	2026-05-02 19:36:48.000000000 +0000
++++ /mnt/data/task2_fixed_output/Task2_fixed_corrected/producers/online_producer.py	2026-05-09 20:43:03.147477708 +0000
+@@ -1,31 +1,33 @@
+ import json
++import os
+ import random
+ import time
+ from kafka import KafkaProducer
+ 
+-KAFKA_BROKER = "localhost:9092"
+-TOPIC_NAME = "transactions"
++KAFKA_BROKER = os.getenv("KAFKA_BOOTSTRAP_SERVERS", "localhost:9092")
++TOPIC_NAME = os.getenv("KAFKA_TOPIC", "transactions")
+ 
+ 
+ def get_producer():
+     return KafkaProducer(
+         bootstrap_servers=KAFKA_BROKER,
+         value_serializer=lambda v: json.dumps(v).encode("utf-8"),
++        key_serializer=lambda v: str(v).encode("utf-8"),
+     )
+ 
+ 
+ def main():
+     producer = get_producer()
+-    print("Online Producer started. Sending transactions...")
++    print(f"Online Producer started. Broker={KAFKA_BROKER}, topic={TOPIC_NAME}")
+ 
+     while True:
+         transaction = {
+             "source": "ONLINE",
+-            "user_id": random.randint(1, 5),
+-            "amount": random.randint(10, 3000),
++            "user_id": str(random.randint(1, 5)),
++            "amount": float(random.randint(10, 3000)),
+             "country": "Egypt",
+         }
+-        producer.send(TOPIC_NAME, transaction)
++        producer.send(TOPIC_NAME, key=transaction["user_id"], value=transaction)
+         producer.flush()
+         print(f"Sent: {transaction}")
+         time.sleep(0.5)
+Only in /mnt/data/task2_fixed_output/Task2_fixed_corrected: requirements.txt
+diff -ru --exclude venv --exclude venv_new --exclude __pycache__ --exclude '*.pyc' --exclude logs --exclude ACTUAL_SOURCE_DIFF.patch "/mnt/data/task2_review/Task2_fixed (2)/Task2_fixed/Task2_fixed/topology/alert_bolt.py" /mnt/data/task2_fixed_output/Task2_fixed_corrected/topology/alert_bolt.py
+--- "/mnt/data/task2_review/Task2_fixed (2)/Task2_fixed/Task2_fixed/topology/alert_bolt.py"	2026-05-03 10:43:07.000000000 +0000
++++ /mnt/data/task2_fixed_output/Task2_fixed_corrected/topology/alert_bolt.py	2026-05-09 20:43:31.960729707 +0000
+@@ -22,10 +22,10 @@
+             f"{'=' * 55}\n"
+             f"  User    : {transaction.get('user_id', 'unknown')}\n"
+             f"  Source  : {transaction.get('source', 'unknown')}\n"
+-            f"  Amount  : ${transaction.get('amount', 0):,.2f}\n"
++            f"  Amount  : ${float(transaction.get('amount', 0) or 0):,.2f}\n"
+             f"  Country : {transaction.get('country', 'unknown')}\n"
+             f"  Reason  : {reason}\n"
+             f"{'=' * 55}\n"
+         )
+ 
+-        print(alert_msg, flush=True)
+\ No newline at end of file
++        print(alert_msg, flush=True)
+diff -ru --exclude venv --exclude venv_new --exclude __pycache__ --exclude '*.pyc' --exclude logs --exclude ACTUAL_SOURCE_DIFF.patch "/mnt/data/task2_review/Task2_fixed (2)/Task2_fixed/Task2_fixed/topology/fraud_bolt.py" /mnt/data/task2_fixed_output/Task2_fixed_corrected/topology/fraud_bolt.py
+--- "/mnt/data/task2_review/Task2_fixed (2)/Task2_fixed/Task2_fixed/topology/fraud_bolt.py"	2026-05-02 19:36:48.000000000 +0000
++++ /mnt/data/task2_fixed_output/Task2_fixed_corrected/topology/fraud_bolt.py	2026-05-09 20:43:17.814230572 +0000
+@@ -1,6 +1,14 @@
++import os
+ import sys
+ from pystorm.bolt import Bolt
+ 
++FRAUD_AMOUNT_THRESHOLD = float(os.getenv("FRAUD_AMOUNT_THRESHOLD", "1000"))
++ALLOWED_COUNTRIES = {
++    country.strip()
++    for country in os.getenv("ALLOWED_COUNTRIES", "Egypt,USA,Germany").split(",")
++    if country.strip()
++}
++
+ 
+ class FraudDetectionBolt(Bolt):
+     """Detects suspicious transactions and emits two streams:
+@@ -12,16 +20,17 @@
+         self.total_count = 0
+         print("\n" + "=" * 50)
+         print("APACHE STORM: FRAUD DETECTION BOLT INITIALIZED")
++        print(f"Threshold: amount > {FRAUD_AMOUNT_THRESHOLD}; allowed countries: {sorted(ALLOWED_COUNTRIES)}")
+         print("=" * 50 + "\n")
+ 
+     def _check_fraud(self, txn):
+-        amount = txn.get("amount", 0)
++        amount = float(txn.get("amount", 0) or 0)
+         country = txn.get("country", "unknown")
+ 
+         reasons = []
+-        if amount > 1000:
+-            reasons.append(f"amount {amount} > 1000")
+-        if country not in {"Egypt", "USA", "Germany"}:
++        if amount > FRAUD_AMOUNT_THRESHOLD:
++            reasons.append(f"amount {amount} > {FRAUD_AMOUNT_THRESHOLD}")
++        if country not in ALLOWED_COUNTRIES:
+             reasons.append(f"unknown country: {country}")
+ 
+         if reasons:
+diff -ru --exclude venv --exclude venv_new --exclude __pycache__ --exclude '*.pyc' --exclude logs --exclude ACTUAL_SOURCE_DIFF.patch "/mnt/data/task2_review/Task2_fixed (2)/Task2_fixed/Task2_fixed/topology/fraud_topology.py" /mnt/data/task2_fixed_output/Task2_fixed_corrected/topology/fraud_topology.py
+--- "/mnt/data/task2_review/Task2_fixed (2)/Task2_fixed/Task2_fixed/topology/fraud_topology.py"	2026-05-03 06:47:44.000000000 +0000
++++ /mnt/data/task2_fixed_output/Task2_fixed_corrected/topology/fraud_topology.py	2026-05-09 20:43:31.938451202 +0000
+@@ -1,79 +1,94 @@
+ """
+ fraud_topology.py
+ =================
+-Manual Fraud Detection Pipeline (No streamparse Topology)
++Manual Fraud Detection Pipeline using Storm-style spout/bolt classes.
++
++This runner is intentionally simple for a coursework/local Docker setup:
++Kafka -> FraudDetectionBolt -> AlertBolt + LoggerBolt + CassandraBolt
+ """
+-import signal
+-import sys
+-if sys.platform == "win32":
+-    if not hasattr(signal, 'SIGUSR1'):
+-        signal.SIGUSR1 = 10
+ 
++import collections
++import collections.abc
+ import os
+-import thriftpy2
+-sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
++import signal
++import sys
++import time
+ 
+-sys.modules['thriftpy'] = thriftpy2
++if sys.platform == "win32" and not hasattr(signal, "SIGUSR1"):
++    signal.SIGUSR1 = 10
+ 
+-import collections
+-import collections.abc
++# Compatibility shims for older dependencies used by pystorm/streamparse.
+ collections.Iterable = collections.abc.Iterable
+ collections.Mapping = collections.abc.Mapping
+ collections.MutableMapping = collections.abc.MutableMapping
+ 
++# Make both /topology and project-level packages such as /cassandra_store importable
++# when the script is executed inside the storm-nimbus container.
++CURRENT_DIR = os.path.dirname(os.path.abspath(__file__))
++PROJECT_ROOT = os.path.dirname(CURRENT_DIR)
++for path in (CURRENT_DIR, PROJECT_ROOT, "/"):
++    if path not in sys.path:
++        sys.path.append(path)
+ 
+-from kafka_spout import KafkaTransactionSpout
+-from fraud_bolt import FraudDetectionBolt
+-from alert_bolt import AlertBolt
+-from logger_bolt import LoggerBolt
++import thriftpy2  # noqa: E402
+ 
++sys.modules["thriftpy"] = thriftpy2
+ 
+-from cassandra_store.cassandra_bolt import CassandraBolt
++from alert_bolt import AlertBolt  # noqa: E402
++from cassandra_store.cassandra_bolt import CassandraBolt  # noqa: E402
++from fraud_bolt import FraudDetectionBolt  # noqa: E402
++from kafka_spout import KafkaTransactionSpout  # noqa: E402
++from logger_bolt import LoggerBolt  # noqa: E402
+ 
+ 
+-if __name__ == "__main__":
+-    print("🚀 Starting Manual Fraud Detection Engine...")
++class MockTup:
++    """Minimal tuple object used to call pystorm-style bolts in manual mode."""
++
++    def __init__(self, values):
++        self.values = values
++
++
++def main():
++    print("Starting Manual Fraud Detection Engine...")
+ 
+-    # Initialize components
+     spout = KafkaTransactionSpout()
+     fraud_bolt = FraudDetectionBolt()
+     alert_bolt = AlertBolt()
+     logger_bolt = LoggerBolt()
+-    
+     cassandra_bolt = CassandraBolt()
+ 
+-    print("🔌 Connecting to Kafka...")
+-
++    print("Connecting pipeline components...")
+     spout.initialize(None, None)
+     fraud_bolt.initialize(None, None)
+     alert_bolt.initialize(None, None)
+     logger_bolt.initialize(None, None)
+-    
+     cassandra_bolt.initialize(None, None)
+ 
+-    print("✅ System Ready! Waiting for transactions...")
++    print("System ready. Waiting for transactions...")
+ 
+-    # Fake tuple to simulate Storm tuple
+-    class MockTup:
+-        def __init__(self, values):
+-            self.values = values
+-
+-    # Main loop
+-    while True:
+-        txn_data = spout.next_tuple()
++    try:
++        while True:
++            txn_data = spout.next_tuple()
++            if not txn_data:
++                time.sleep(0.2)
++                continue
+ 
+-        if txn_data:
+-            # Detect fraud
+             is_fraud, reason = fraud_bolt._check_fraud(txn_data)
+-
+-            # Run fraud bolt (for printing)
+             fraud_bolt.process(MockTup([txn_data]))
+ 
+-            # Send to alert bolt if fraud
+             if is_fraud:
+                 alert_bolt.process(MockTup([txn_data, reason]))
+ 
+-            # Log everything
+             logger_bolt.process(MockTup([txn_data, is_fraud, reason]))
+-            
+-            cassandra_bolt.process(MockTup([txn_data, is_fraud]))
+\ No newline at end of file
++            cassandra_bolt.process(MockTup([txn_data, is_fraud, reason]))
++    except KeyboardInterrupt:
++        print("Stopping fraud detection engine...")
++    finally:
++        for component in (spout, logger_bolt, cassandra_bolt):
++            cleanup = getattr(component, "cleanup", None)
++            if callable(cleanup):
++                cleanup()
++
++
++if __name__ == "__main__":
++    main()
+diff -ru --exclude venv --exclude venv_new --exclude __pycache__ --exclude '*.pyc' --exclude logs --exclude ACTUAL_SOURCE_DIFF.patch "/mnt/data/task2_review/Task2_fixed (2)/Task2_fixed/Task2_fixed/topology/kafka_spout.py" /mnt/data/task2_fixed_output/Task2_fixed_corrected/topology/kafka_spout.py
+--- "/mnt/data/task2_review/Task2_fixed (2)/Task2_fixed/Task2_fixed/topology/kafka_spout.py"	2026-05-02 19:36:48.000000000 +0000
++++ /mnt/data/task2_fixed_output/Task2_fixed_corrected/topology/kafka_spout.py	2026-05-09 20:43:03.159181356 +0000
+@@ -1,14 +1,15 @@
+ """Kafka spout used by the manual fraud topology runner."""
+ 
+ import json
++import os
+ import time
+ from kafka import KafkaConsumer
+ from kafka.errors import NoBrokersAvailable
+ from streamparse import Spout
+ 
+-KAFKA_BROKER = "kafka:29092"
+-TOPIC_NAME = "transactions"
+-GROUP_ID = "storm-fraud-group"
++KAFKA_BROKER = os.getenv("KAFKA_BOOTSTRAP_SERVERS", "kafka:29092")
++TOPIC_NAME = os.getenv("KAFKA_TOPIC", "transactions")
++GROUP_ID = os.getenv("KAFKA_STORM_GROUP_ID", "storm-fraud-group")
+ 
+ 
+ class KafkaTransactionSpout(Spout):
+@@ -26,10 +27,11 @@
+                     bootstrap_servers=KAFKA_BROKER,
+                     group_id=GROUP_ID,
+                     auto_offset_reset="latest",
++                    enable_auto_commit=True,
+                     value_deserializer=lambda v: json.loads(v.decode("utf-8")),
+                     consumer_timeout_ms=1000,
+                 )
+-                self.log(f"[KafkaSpout] Connected to {KAFKA_BROKER}")
++                self.log(f"[KafkaSpout] Connected to {KAFKA_BROKER}, topic={TOPIC_NAME}, group={GROUP_ID}")
+                 break
+             except NoBrokersAvailable:
+                 self.log("[KafkaSpout] Kafka not ready yet, retrying in 5s...")
+@@ -45,3 +47,7 @@
+ 
+     def fail(self, tup_id):
+         self.log(f"[KafkaSpout] Tuple {tup_id} failed")
++
++    def cleanup(self):
++        if getattr(self, "consumer", None):
++            self.consumer.close()
+diff -ru --exclude venv --exclude venv_new --exclude __pycache__ --exclude '*.pyc' --exclude logs --exclude ACTUAL_SOURCE_DIFF.patch "/mnt/data/task2_review/Task2_fixed (2)/Task2_fixed/Task2_fixed/topology/logger_bolt.py" /mnt/data/task2_fixed_output/Task2_fixed_corrected/topology/logger_bolt.py
+--- "/mnt/data/task2_review/Task2_fixed (2)/Task2_fixed/Task2_fixed/topology/logger_bolt.py"	2026-05-03 10:43:55.000000000 +0000
++++ /mnt/data/task2_fixed_output/Task2_fixed_corrected/topology/logger_bolt.py	2026-05-09 20:43:31.949967341 +0000
+@@ -1,4 +1,4 @@
+-"""Logger bolt for all transactions."""
++"""Logger bolt for all enriched transactions."""
+ 
+ import datetime
+ import json
+@@ -6,7 +6,10 @@
+ from pathlib import Path
+ from pystorm.bolt import Bolt
+ 
+-LOG_FILE = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "logs", "storm_transactions.log")
++LOG_FILE = os.getenv(
++    "STORM_LOG_FILE",
++    os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "logs", "storm_transactions.log"),
++)
+ 
+ 
+ class LoggerBolt(Bolt):
+@@ -23,9 +26,9 @@
+         self.count += 1
+ 
+         record = {
+-            "timestamp": datetime.datetime.now().isoformat(),
++            "event_time": datetime.datetime.now(datetime.timezone.utc).isoformat(),
+             "seq": self.count,
+-            "is_fraud": is_fraud,
++            "is_fraud": bool(is_fraud),
+             "reason": reason,
+             **transaction,
+         }
+@@ -36,4 +39,4 @@
+ 
+     def cleanup(self):
+         if getattr(self, "log_file", None):
+-            self.log_file.close()
+\ No newline at end of file
++            self.log_file.close()

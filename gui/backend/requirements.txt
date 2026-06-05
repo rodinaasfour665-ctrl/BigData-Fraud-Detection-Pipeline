@@ -1,0 +1,9 @@
+fastapi
+uvicorn
+kafka-python-ng
+websockets
+joblib
+pandas
+numpy
+scikit-learn
+python-multipart

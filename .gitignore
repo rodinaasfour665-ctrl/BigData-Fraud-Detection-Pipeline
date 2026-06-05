@@ -1,0 +1,24 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+venv_new/
+
+# Runtime logs and generated Flume output
+logs/*.log
+logs/*.metrics
+logs/flume/*
+!logs/.gitkeep
+!logs/flume/.gitkeep
+
+# Local secrets
+.env
+
+# OS / IDE
+.DS_Store
+.idea/
+.vscode/
+
+#research/data/
+*.csv
